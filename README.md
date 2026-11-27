@@ -8,11 +8,15 @@ Awaya and Ma (2024). Adaptive partition trees are explored by sequential Monte
 Carlo (SMC), and the latent states given a tree are computed by message
 passing.
 
-The current version is 0.1.0, which has been submitted to CRAN.
-
 ## Installation
 
-The package needs Rcpp and a C++ compiler. On Windows, install Rtools.
+From CRAN:
+
+```r
+install.packages("ptcompare")
+```
+
+The development version from GitHub needs a C++ compiler (Rtools on Windows):
 
 ```r
 # install.packages("remotes")
