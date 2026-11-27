@@ -1,147 +1,147 @@
-# ptcompare 0.0.1 実装・評価レポート
+# ptcompare 0.0.1 implementation and evaluation report
 
-評価日: 2026-09-15。R 4.5.2 / Windows 11 x64、Intel Xeon w5-3423（24論理プロセッサ）で実施した。パッケージのC++計算は単一スレッドである。
+Evaluation date: 2026-09-15. Run on R 4.5.2 / Windows 11 x64 with an Intel Xeon w5-3423 (24 logical processors). The C++ computation in the package is single-threaded.
 
-## 実装した範囲
+## Scope of the implementation
 
-二標本専用のR APIとC++17エンジンを実装し、固定木・小規模適応木の厳密計算による検証、代表木と局所領域の説明、計算診断、反復シミュレーションまで完了した。RStudioで実行できる4本の例を同梱し、このPCのプロジェクト専用ライブラリにインストールしている。CRAN提出は実施していない。
+A two-sample R API and a C++17 engine were implemented, and the work was completed through verification against exact computation for fixed trees and small adaptive trees, explanation through the representative tree and local regions, computational diagnostics, and repeated simulations. Four examples that run in RStudio are included, and the package is installed in the project library on this PC. No CRAN submission has been made.
 
-モデルは有限深さのhidden Markov Pólya treeであり、差あり・共有・吸収共有の3状態を使う。SMCの各更新では、既に展開した兄弟枝の情報を含む部分木の厳密な尤度を使用する。分割位置には有限格子の事前を使い、旧コードの吸収的な中点固定は採用していない。詳細は [統計仕様](../inst/STATISTICAL-SPECIFICATION.md) に記載した。
+The model is a hidden Markov Pólya tree of finite depth with three states: different, shared, and absorbing shared. Each SMC update uses the exact likelihood of the subtree, including the information from sibling branches already expanded. Split locations have a prior on a finite grid; the absorbing midpoint fixing of the old code is not adopted. Details are in the [statistical specification](../inst/STATISTICAL-SPECIFICATION.md).
 
-線形の共通変換 `transform="range"` に加え、二群共通の順位座標 `transform="rank"` を実装した。順位変換を追加した理由は、線形座標の浅い木では、無関係な変数の周辺分布を表現する分割に計算と深さが使われ、群間差を見落とす例が多かったためである。順位変換は原尺度上の分割事前と末端分布を変更し、推定した変換に条件付けて推論する。一般の完全ベイズモデルにおける変換の不確実性は積分していない。評価後、supportを省略した一般利用ではrankを既定にし、既知のsupportを指定した場合はrangeを既定にした。以下の比較実験は両設定を明示しており、この既定値変更で結果は変わらない。
+In addition to the common linear transformation `transform="range"`, pooled rank coordinates `transform="rank"` were implemented. The rank transformation was added because, with shallow trees in linear coordinates, many examples spent computation and depth on divisions that represent the marginal distributions of unrelated variables, and missed the difference between the groups. The rank transformation changes the split prior and the terminal distributions on the original scale, and inference is conditional on the estimated transformation. The uncertainty of the transformation in a general fully Bayesian model is not integrated over. After the evaluation, rank was made the default for general use without `support`, and range the default when a known `support` is given. The comparisons below state both settings explicitly, and this change of default does not change the results.
 
-### 中点スパイクの追加（2026-10-09）
+### Addition of the midpoint spike (2026-10-09)
 
-論文Appendix Aのspike-and-slab型分割位置事前を `pt_prior(midpoint_spike = TRUE)` として実装し、既定にした。本レポートの数値結果、図、保存済みの例の出力はこの変更より前のもので、すべて `midpoint_spike = FALSE` と同じモデルによる。再評価は行っていない。全列挙テストは両設定で実施し、spikeありでは2変量・3分割候補・深さ2の木が216個から152個に減ることも含めてSMCと一致した。
+The spike-and-slab prior on split locations of Appendix A of the paper was implemented as `pt_prior(midpoint_spike = TRUE)` and made the default. The numerical results, figures and saved example outputs in this report predate this change and all come from the model equal to `midpoint_spike = FALSE`. No re-evaluation was made. The full enumeration tests were run under both settings and agreed with SMC, including the reduction, with the spike, of the number of trees with two variables, three split candidates and depth 2 from 216 to 152.
 
-例1のデータ（range座標）を3seedで比べると、両設定とも全体の差の事後確率は1.000、最上位の分割はmarker_B<=0.5625、抽出領域は5〜6個で、spikeありの実行時間は約8〜9秒（なしは約9〜10秒）だった。rank座標の10変量帰無・20変量位置差（各群300観測）では、spikeありは根の中点分割が事後的にほぼ確実となり、代表木の内部ノードはすべて中点分割、実行時間は約0.4〜0.6倍になった。全体の差の事後確率はどちらの設定でもseedによる変動が大きく（既定の256粒子）、この少数の実行から検出性能の優劣は判断できない。
+Comparing the data of example 1 (range coordinates) over 3 seeds, under both settings the posterior probability of an overall difference was 1.000, the top division was marker_B<=0.5625, 5 to 6 regions were extracted, and the run time with the spike was about 8 to 9 seconds (about 9 to 10 seconds without). For a 10-variable null and a 20-variable location difference in rank coordinates (300 observations per group), with the spike the midpoint division of the root became almost certain a posteriori, all internal nodes of the representative tree were midpoint divisions, and the run time was about 0.4 to 0.6 times as long. Under both settings the posterior probability of an overall difference varied greatly with the seed (at the default 256 particles), and no conclusion about detection performance can be drawn from these few runs.
 
-### κ付き再標本化の追加（2026-10-09）
+### Addition of κ-tempered resampling (2026-10-09)
 
-論文Section 3.1の再標本化（祖先をW^κに比例して選び、重みをW/aとする）を `pt_control(resample_power = 0.5)` として実装し、既定にした。本レポートの数値結果はこの変更より前のもので、κ=1による。全列挙テストは、再標本化なし、κ=0.5で毎回再標本化、κ=1で毎回再標本化の各条件でSMCと一致した。再評価は行っていない。
+The resampling of Section 3.1 of the paper (ancestors drawn in proportion to W^κ, with weights W/a) was implemented as `pt_control(resample_power = 0.5)` and made the default. The numerical results of this report predate this change and use κ=1. The full enumeration tests agreed with SMC under no resampling, resampling at every step with κ=0.5, and resampling at every step with κ=1. No re-evaluation was made.
 
-## 数値的な正しさ
+## Numerical correctness
 
-固定された7ノードの木では、内部3ノードの全27状態を独立なRコードで列挙し、周辺尤度、全体帰無確率、各ノードの差の事後確率がC++のmessage passingと1e-11の許容誤差で一致した。遷移行列の深さ依存が異なる複数設定を検証している。
+For a fixed tree with 7 nodes, all 27 states of the 3 internal nodes were enumerated with independent R code, and the marginal likelihood, the overall null probability and the posterior probability of a difference at each node agreed with the C++ message passing to a tolerance of 1e-11. Several settings with different depth dependence of the transition matrix were verified.
 
-さらに、2変量・3分割候補・深さ2の216個の適応木を列挙し、各木の状態も全列挙した分布をSMCの検証基準とした。再標本化を行わない場合と、頻繁に行う場合の両方で、全体帰無確率、尤度、木の事後重みを比較した。独立seedによる追加48実行では、粒子数を64から4,096へ増やすと、全体帰無確率の平均絶対誤差は0.00484から0.00077、木の事後分布の平均total variation距離は0.720から0.099へ低下した。
+In addition, the 216 adaptive trees with two variables, three split candidates and depth 2 were enumerated, and the distribution with all states of each tree also enumerated was used as the reference for SMC. The overall null probability, the likelihood and the posterior weights of the trees were compared both without resampling and with frequent resampling. In 48 additional runs with independent seeds, increasing the number of particles from 64 to 4,096 reduced the mean absolute error of the overall null probability from 0.00484 to 0.00077, and the mean total variation distance of the tree posterior from 0.720 to 0.099.
 
-| 粒子数 | 全体帰無確率の平均絶対誤差 | 木の事後分布の平均TV距離 |
+| Particles | Mean absolute error of the overall null probability | Mean TV distance of the tree posterior |
 | ---: | ---: | ---: |
 | 64 | 0.00484 | 0.720 |
 | 256 | 0.00306 | 0.387 |
 | 1,024 | 0.00165 | 0.194 |
 | 4,096 | 0.00077 | 0.099 |
 
-全体帰無確率のような集約量は、木の分布全体より少ない粒子でも安定し得る。この結果は、全体確率が安定していることだけで、説明木の不確実性まで十分に解消したと判断できないことも示している。[個々の誤差](results/exact-convergence.csv) と [図](figures/exact-convergence.png) を保存した。
+Aggregate quantities such as the overall null probability can be stable with fewer particles than the whole tree distribution. The result also shows that a stable overall probability alone does not establish that the uncertainty of the explanatory tree has been resolved. The [individual errors](results/exact-convergence.csv) and the [figure](figures/exact-convergence.png) are saved.
 
-群交換、行順序の変更、同値・端点、線形変換の逆変換、順位変換後の原尺度での領域所属、定数列、非有限値、極端に細い領域、図の生成もテストした。局所効果の要約と描画はRの乱数状態を消費しない。旧プログラムの出力との一致は検証基準にしていない。
+Group swapping, row reordering, ties and boundary points, the inverse of the linear transformation, region membership on the original scale after the rank transformation, constant columns, non-finite values, extremely narrow regions and plot generation were also tested. The summaries and plots of local effects do not consume the R random number state. Agreement with the output of the old program is not used as a verification criterion.
 
-## シミュレーションの設定
+## Simulation settings
 
-1,220組のデータにrangeとrankをそれぞれ適用し、合計2,440回の推定を行った。ここでは軽量な評価設定として、粒子64、最大深さ6、分割候補7、min_node=20、効果量積分256点を使った。gamma=0.3、beta=1、prune=0.3、precision=1、eta=0.1である。通常のAPI既定値は粒子256、深さ8、候補15、積分4,096点であり、以下の性能を既定値そのものの評価とは扱わない。
+Range and rank were each applied to 1,220 data sets, for 2,440 fits in total. A light evaluation setting was used: 64 particles, maximum depth 6, 7 split candidates, min_node=20, and 256 points for the effect size integral, with gamma=0.3, beta=1, prune=0.3, precision=1 and eta=0.1. The regular API defaults are 256 particles, depth 8, 15 candidates and 4,096 integration points, and the performance below is not treated as an evaluation of the defaults themselves.
 
-基本設定は各群300観測で、独立な標準正規変数を用いた。位置差は群2のX1へ0.5を加え、分散差はX1の標準偏差を1.7倍にした。局所差はX1が標準正規分布の35%点より小さい場合だけ群2のX2へ1.3を加えた。相関差は群2のX1とX2の相関を0.8とし、両群の各周辺分布は同じ標準正規に保った。追加変数は独立な無関係変数である。
+The base setting has 300 observations per group with independent standard normal variables. The location difference adds 0.5 to X1 of group 2, and the dispersion difference multiplies the standard deviation of X1 by 1.7. The local difference adds 1.3 to X2 of group 2 only where X1 is below the 35% point of the standard normal distribution. The correlation difference sets the correlation of X1 and X2 in group 2 to 0.8 while keeping each marginal distribution standard normal in both groups. Additional variables are independent and unrelated.
 
-2・10変量では各200回の帰無データと、各対立50回を用いた。50・100変量では帰無40回、局所差・相関差を各25回とした。10変量では、t(3)分布に位置差0.8を加える裾の重い設定と、群サイズ120対600で位置差0.5を加える不均衡設定も検討し、それぞれ帰無80回・対立40回を用いた。
+For 2 and 10 variables, 200 null data sets and 50 for each alternative were used. For 50 and 100 variables, 40 null data sets and 25 each for the local and correlation differences were used. For 10 variables, a heavy-tailed setting adding a location difference of 0.8 to a t(3) distribution and an unbalanced setting with group sizes 120 versus 600 and a location difference of 0.5 were also examined, each with 80 null and 40 alternative data sets.
 
-比較対象は、共通標準化とmedian bandwidthを用いるGaussian MMDの不偏U統計量、60%の訓練標本と独立な40%の評価標本を使うrpart分類器の正解率、2変量でのMRS 1.3.2（K=6、alpha=0.5、その他は標準設定）である。分類器では群サイズをそろえて訓練・評価した。MRSとは有限木や事前の仕様が完全に同一ではなく、分類器も単純な比較用ベースラインである。各手法を網羅的に調整した最良性能の比較ではない。
+The comparison methods were the unbiased U-statistic of a Gaussian MMD with common standardization and the median bandwidth, the accuracy of an rpart classifier trained on 60% of the sample and evaluated on an independent 40%, and MRS 1.3.2 for two variables (K=6, alpha=0.5, other settings at their defaults). The classifier was trained and evaluated with equal group sizes. MRS does not share exactly the same finite tree and prior specification, and the classifier is a simple baseline for comparison. This is not a comparison of the best performance of each method after exhaustive tuning.
 
-### 識別性能
+### Discrimination
 
-次表は対立と独立な帰無検証データを区別するAUCである。AUCは0.5が無識別、1が今回の標本で完全に順位分離した状態を表す。
+The next table gives the AUC for distinguishing alternatives from independent null validation data. An AUC of 0.5 means no discrimination, and 1 means the ranks are completely separated in the present samples.
 
-| 次元・差 | PT range | PT rank | MMD | 分類木 |
+| Dimension and difference | PT range | PT rank | MMD | Classification tree |
 | --- | ---: | ---: | ---: | ---: |
-| 2・位置 | 0.965 | 0.998 | 1.000 | 0.779 |
-| 2・局所 | 0.964 | 1.000 | 1.000 | 0.942 |
-| 10・位置 | 0.582 | 0.979 | 1.000 | 0.801 |
-| 10・分散 | 0.885 | 0.949 | 0.809 | 0.903 |
-| 10・局所 | 0.683 | 1.000 | 0.989 | 0.873 |
-| 10・相関 | 0.662 | 1.000 | 0.746 | 0.630 |
-| 50・局所 | 0.464 | 1.000 | 0.938 | 0.792 |
-| 50・相関 | 0.358 | 1.000 | 0.476 | 0.552 |
-| 100・局所 | 0.332 | 1.000 | 0.934 | 0.813 |
-| 100・相関 | 0.588 | 1.000 | 0.594 | 0.632 |
-| 10・裾の重い位置差 | 0.568 | 1.000 | 1.000 | 0.804 |
-| 10・不均衡な位置差 | 0.623 | 0.886 | 0.986 | 0.602 |
+| 2, location | 0.965 | 0.998 | 1.000 | 0.779 |
+| 2, local | 0.964 | 1.000 | 1.000 | 0.942 |
+| 10, location | 0.582 | 0.979 | 1.000 | 0.801 |
+| 10, dispersion | 0.885 | 0.949 | 0.809 | 0.903 |
+| 10, local | 0.683 | 1.000 | 0.989 | 0.873 |
+| 10, correlation | 0.662 | 1.000 | 0.746 | 0.630 |
+| 50, local | 0.464 | 1.000 | 0.938 | 0.792 |
+| 50, correlation | 0.358 | 1.000 | 0.476 | 0.552 |
+| 100, local | 0.332 | 1.000 | 0.934 | 0.813 |
+| 100, correlation | 0.588 | 1.000 | 0.594 | 0.632 |
+| 10, heavy-tailed location | 0.568 | 1.000 | 1.000 | 0.804 |
+| 10, unbalanced location | 0.623 | 0.886 | 0.986 | 0.602 |
 
-rangeでは次元が増えると弱い識別性能となり、rankで大きく改善した。特に、依存構造だけの差と局所差では、共通順位座標にすることで関連変数の分割に木を使いやすくなった。不均衡な位置差ではMMDのAUCが高かった。2変量のMRSは位置差・分散差でAUC 0.998、局所差・相関差で1.000となり、低次元では十分競争力があった。
+With range, discrimination became weak as the dimension increased, and rank improved it greatly. In particular, for differences only in the dependence structure and for local differences, the pooled rank coordinates made it easier for the tree to use divisions on the relevant variables. For the unbalanced location difference, the AUC of MMD was high. MRS with two variables gave an AUC of 0.998 for the location and dispersion differences and 1.000 for the local and correlation differences, and was fully competitive in low dimensions.
 
-各AUCの400回bootstrap区間と、判定率の二項95%区間を [全比較表](results/comparison.csv) に保存した。50・100変量のAUCは対立25回・帰無検証20回という小標本に基づく。AUC=1やbootstrap区間[1,1]は観測標本が分離した結果であり、一般のデータに完全な識別を保証しない。ここでの対立は明確な差を持つ設定である。
+The 400-replicate bootstrap intervals of each AUC and the binomial 95% intervals of the decision rates are saved in the [full comparison table](results/comparison.csv). The AUCs for 50 and 100 variables are based on small samples of 25 alternatives and 20 null validation sets. An AUC of 1 or a bootstrap interval of [1,1] is the result of separation in the observed samples and does not guarantee perfect discrimination for data in general. The alternatives here are settings with clear differences.
 
-![AUCとbootstrap区間](figures/auc.png)
+![AUC and bootstrap intervals](figures/auc.png)
 
-### 事後確率の閾値と帰無時の挙動
+### Posterior probability thresholds and behavior under the null
 
-固定の判定規則P(different)>0.95を適用すると、rankの判定率は10変量の位置差84%、分散差76%、局所差98%、相関差100%であった。100変量では局所差・相関差とも88%となった。これらは事後確率閾値の挙動であり、有意水準5%の検定としての検出力ではない。
+With the fixed decision rule P(different)>0.95, the decision rates for rank with 10 variables were 84% for the location difference, 76% for the dispersion difference, 98% for the local difference and 100% for the correlation difference. With 100 variables they were 88% for both the local and correlation differences. These describe the behavior of a posterior probability threshold, not the power of a test at the 5% significance level.
 
-| rankの帰無設定 | 0.95超過数 | 超過率 | 超過率の二項95%区間 |
+| Null setting for rank | Exceedances of 0.95 | Exceedance rate | Binomial 95% interval of the rate |
 | --- | ---: | ---: | ---: |
-| 正規・2変量 | 1/200 | 0.5% | 0.013–2.75% |
-| 正規・10変量 | 0/200 | 0% | 0–1.83% |
-| 正規・50変量 | 0/40 | 0% | 0–8.81% |
-| 正規・100変量 | 0/40 | 0% | 0–8.81% |
-| t(3)・10変量 | 1/80 | 1.25% | 0.032–6.77% |
-| 不均衡・10変量 | 1/80 | 1.25% | 0.032–6.77% |
+| Normal, 2 variables | 1/200 | 0.5% | 0.013–2.75% |
+| Normal, 10 variables | 0/200 | 0% | 0–1.83% |
+| Normal, 50 variables | 0/40 | 0% | 0–8.81% |
+| Normal, 100 variables | 0/40 | 0% | 0–8.81% |
+| t(3), 10 variables | 1/80 | 1.25% | 0.032–6.77% |
+| Unbalanced, 10 variables | 1/80 | 1.25% | 0.032–6.77% |
 
-rangeではこれらすべての帰無設定で0.95超過がなかったが、対立の見落としも多い。帰無で低い超過率を得たことだけを性能の根拠にはできない。[帰無の集計](results/posterior-threshold-null.csv) を別に保存した。
+With range there were no exceedances of 0.95 in any of these null settings, but many alternatives were also missed. A low exceedance rate under the null alone cannot be the basis for a claim of performance. The [null summary](results/posterior-threshold-null.csv) is saved separately.
 
-比較用に、帰無反復の前半で閾値を設定し、後半で偽陽性率を確認する評価も行った。校正標本数mに対してceil(0.95*(m+1))番目の順序統計量を閾値とし、超過を判定した。rankの観測偽陽性率は、2変量で9/100、10変量で5/100、50変量で3/20、100変量で0/20となった。少数の校正・検証標本による変動が大きいため、これらの判定率を既知の5%偽陽性率の下で比較した値とは解釈しない。この閾値設定はシミュレーション内の比較用であり、パッケージのp値機能としては提供していない。
+For comparison, an evaluation was also made in which the threshold was set on the first half of the null replicates and the false positive rate checked on the second half. For m calibration samples, the ceil(0.95*(m+1))-th order statistic was used as the threshold for exceedance. The observed false positive rates for rank were 9/100 with 2 variables, 5/100 with 10 variables, 3/20 with 50 variables and 0/20 with 100 variables. Because of the large variation from the small numbers of calibration and validation samples, these decision rates are not interpreted as comparisons at a known 5% false positive rate. This threshold setting is for comparison within the simulation and is not offered as a p-value function of the package.
 
-## 説明の妥当性と安定性
+## Validity and stability of the explanations
 
-局所差シミュレーションでは、真のゲートX1<qnorm(0.35)と返された領域の重なりを、標準正規基準分布でのJaccard係数として計算した。rootを除き、観測数30以上の領域を局所事後確率で順位付けした。最上位領域の平均Jaccardは、rangeからrankへ変更すると2変量で0.255→0.491、10変量で0.283→0.450へ改善した。100変量では0.180→0.237にとどまり、全体の差を検出できても、その原因となる領域を一つの矩形で十分に説明できるとは限らなかった。
+In the local difference simulation, the overlap between the true gate X1<qnorm(0.35) and the returned regions was computed as a Jaccard coefficient under the standard normal reference distribution. Excluding the root, regions with at least 30 observations were ranked by their local posterior probability. Changing from range to rank improved the mean Jaccard of the top region from 0.255 to 0.491 with 2 variables and from 0.283 to 0.450 with 10 variables. With 100 variables it only went from 0.180 to 0.237: even when the overall difference is detected, the region responsible for it is not necessarily well explained by a single rectangle.
 
-上位5領域の中で真のゲートと最も重なる領域を選ぶ参考値も保存した。これは真の領域を知った上で選ぶ評価値であり、利用者が自動的に同じ領域を選べることを意味しない。[局所領域の集計](results/localization.csv) に両指標を分けて記載している。
+A reference value that picks, among the top 5 regions, the one that overlaps most with the true gate is also saved. It is an evaluation that uses knowledge of the true region, and does not mean that a user can pick the same region automatically. Both measures are recorded separately in the [local region summary](results/localization.csv).
 
-RStudioの局所差の例は、各群1,000観測、marker_A<0.35の群2だけmarker_BをBeta(5,1)へ変更したデータである。P(local difference)>0.9、観測数40以上で抽出された5領域について、生成分布から真の条件付きlog odds ratioを直接計算した。推定の符号は5領域すべてで一致し、真の効果もすべて95%信用区間内に入った。例えばmarker_B<=0.5625の領域におけるmarker_A<=0.3125の分割では、真の効果2.251に対し推定2.294、区間[1.783, 2.859]であった。これは単一の動作例であり、一般的な95%被覆率の検証ではない。[数値表](results/example-true-effects.csv) を保存した。
+The local difference example in RStudio uses 1,000 observations per group, with marker_B changed to Beta(5,1) only for group 2 with marker_A<0.35. For the 5 regions extracted with P(local difference)>0.9 and at least 40 observations, the true conditional log odds ratios were computed directly from the generating distribution. The estimated sign agreed in all 5 regions, and all true effects were inside the 95% credible intervals. For example, for the division at marker_A<=0.3125 in the region marker_B<=0.5625, the true effect was 2.251 against an estimate of 2.294 with interval [1.783, 2.859]. This is a single worked example, not a verification of 95% coverage in general. The [numerical table](results/example-true-effects.csv) is saved.
 
-![局所差の代表木](figures/example1-01.png)
+![Representative tree for the local difference](figures/example1-01.png)
 
-同じ10変量の位置差データで粒子数64・256・1,024を各6seedで実行した安定性試験では、rangeの全体事後確率は約0.23–0.24で安定していたが、最上位の説明変数は真のX1と異なるX6であった。深さ4・6・8、格子3・7・15を変えた追加試験でも、この例の検出は改善しなかった。安定した数値が有用な説明を保証しない例として [安定性](results/stability.csv) と [モデル感度](results/model-sensitivity.csv) を残した。
+In a stability test on the same 10-variable location difference data with 64, 256 and 1,024 particles, 6 seeds each, the overall posterior probability with range was stable at about 0.23–0.24, but the top explanatory variable was X6 rather than the true X1. Additional tests with depths 4, 6 and 8 and grids of 3, 7 and 15 did not improve detection in this example. The [stability](results/stability.csv) and [model sensitivity](results/model-sensitivity.csv) results are kept as an example where stable numbers do not guarantee a useful explanation.
 
-別のRStudio高次元例では、20変量でX1に位置差を加えたところ、rangeのP(different)=0.037に対しrankでは0.99986となり、rankの代表木の最上位分割はX1であった。説明用の閾値は元の単位で表示される。rankの利点を示す一例として参照できる。
+In another high-dimensional RStudio example, with a location difference added to X1 among 20 variables, P(different) was 0.037 with range against 0.99986 with rank, and the top division of the representative tree under rank was X1. The thresholds for the explanation are shown in the original units. This can be referred to as one example of the advantage of rank.
 
-粒子のroot ancestorが1〜数個まで減る例は多い。ESSだけで収束を判断せず、独立seed、粒子数、座標変換を比較する必要がある。局所信用区間は代表木に条件付けたもので、木の選択を含む不確実性は積分していない。
+Examples in which the root ancestors of the particles decrease to one or a few are common. Convergence should not be judged from the ESS alone; independent seeds, numbers of particles and coordinate transformations need to be compared. The local credible intervals are conditional on the representative tree, and the uncertainty including tree selection is not integrated over.
 
-## 計算時間とメモリ
+## Computing time and memory
 
-重みの正規化と再標本化を線形時間にし、分割候補の集計をヒストグラムと累積和に変更した。観測添字を葉のブロックとして共有し、粒子が同じ木を持つ間は候補計算も共有する。全粒子の境界配列をRへ返す処理は既定で省いている。
+Weight normalization and resampling were made linear in time, and the tallying of split candidates was changed to histograms and cumulative sums. Observation indices are shared as leaf blocks, and candidate computations are also shared while particles have the same tree. Returning the boundary arrays of all particles to R is skipped by default.
 
-以下は別のRtermプロセスをケースごとに起動し、他の評価処理を終了させた状態で測った結果である。深さ6、候補7、積分256点の固定予算であり、各ケース1回の測定である。時間はcompare_pt全体、メモリはWindowsのpeak working setで、R本体、入力データ、前処理、結果なども含む。Rscriptランチャーのメモリとは区別して、計算を行うRterm自身を測定した。
+The following was measured by starting a separate Rterm process for each case, with the other evaluation processes stopped. The budget was fixed at depth 6, 7 candidates and 256 integration points, with one measurement per case. Time is for the whole of compare_pt, and memory is the Windows peak working set, which includes the R process itself, the input data, preprocessing and the result. The Rterm process doing the computation was measured, as distinct from the memory of the Rscript launcher.
 
-| 総観測数 | 次元 | 粒子 | 座標 | 時間 | 最大working set |
+| Total observations | Dimension | Particles | Coordinates | Time | Peak working set |
 | ---: | ---: | ---: | --- | ---: | ---: |
-| 1,000 | 2 | 64 | rank | 0.28秒 | 94 MiB |
-| 1,000 | 10 | 64 | rank | 0.47秒 | 92 MiB |
-| 1,000 | 50 | 64 | rank | 1.44秒 | 100 MiB |
-| 1,000 | 100 | 64 | rank | 2.65秒 | 108 MiB |
-| 10,000 | 20 | 64 | rank | 1.36秒 | 143 MiB |
-| 50,000 | 20 | 32 | rank | 2.39秒 | 171 MiB |
-| 200,000 | 20 | 32 | rank | 10.56秒 | 369 MiB |
-| 200,000 | 20 | 32 | range | 2.37秒 | 273 MiB |
+| 1,000 | 2 | 64 | rank | 0.28 s | 94 MiB |
+| 1,000 | 10 | 64 | rank | 0.47 s | 92 MiB |
+| 1,000 | 50 | 64 | rank | 1.44 s | 100 MiB |
+| 1,000 | 100 | 64 | rank | 2.65 s | 108 MiB |
+| 10,000 | 20 | 64 | rank | 1.36 s | 143 MiB |
+| 50,000 | 20 | 32 | rank | 2.39 s | 171 MiB |
+| 200,000 | 20 | 32 | rank | 10.56 s | 369 MiB |
+| 200,000 | 20 | 32 | range | 2.37 s | 273 MiB |
 
-20万観測のrankで、保持されたC++粒子構造の計測値は約24.5 MiBだった。ただし、これは過渡的な割り当てやR側のメモリを除く値である。利用者が必要とする総メモリの目安にはworking setを参照する。粒子32・深さ6での実行可能性を確認した結果であり、その予算であらゆる20万観測データを十分に推論できるという意味ではない。実際、同じ大規模ベンチマークのrangeでは、真の位置差に対する事後確率が低い例があった。
+For rank with 200,000 observations, the measured size of the retained C++ particle structures was about 24.5 MiB. This excludes transient allocations and memory on the R side; the working set is the guide to the total memory a user needs. This confirms that the run is feasible with 32 particles and depth 6, and does not mean that inference with that budget is adequate for every data set of 200,000 observations. In fact, in the same large benchmark with range, there were cases with a low posterior probability for a true location difference.
 
-単独の計算核でも、元の二乗正規化と線形正規化、suffix加算とヒストグラム累積和の一致を確認した。測定値は [kernels.csv](results/kernels.csv) にある。これは単純化した計算核同士の比較であり、旧HMPTパッケージ全体に対する速度倍率ではない。旧パッケージの不整合を残した実行時間との全面比較は行っていない。
+For the standalone computational kernels, agreement was also confirmed between the original quadratic normalization and the linear normalization, and between suffix addition and histogram cumulative sums. The measurements are in [kernels.csv](results/kernels.csv). This compares simplified computational kernels with each other and is not a speed ratio against the whole old HMPT package. No full comparison against the run time of the old package with its inconsistencies left in place was made.
 
-RStudio用の既定設定で4本の例を実行し、1番目は約11秒、2番目は計約6.5秒、3番目の9回の推定は計約28秒、4番目は計約18秒だった。これらの例の測定時には他の評価処理が走っており、参考値である。[個別ログ](results/examples.log) と [時間](results/example-times.csv) を保存した。
+The four examples were run with the RStudio default settings: the first took about 11 seconds, the second about 6.5 seconds in total, the 9 fits of the third about 28 seconds in total, and the fourth about 18 seconds in total. Other evaluation processes were running while these examples were measured, so the values are for reference. The [individual logs](results/examples.log) and the [times](results/example-times.csv) are saved.
 
-## 開発範囲
+## Scope of development
 
-本レポートは開発時の検証記録である。本プロジェクトの目的は論文の手法を最小限の修正で実装し、利用しやすいパッケージとして整備することであり、ここに記録した性能上の傾向を追究する作業や、それを利用者向け文書へ記載する作業は範囲に含めない。詳細は [AGENTS.md](../AGENTS.md) に従う。p値、対応のある標本、患者単位の階層モデル、交絡調整、多群比較は今回の機能に含めていない。
+This report is a record of verification during development. The aim of the project is to implement the method of the paper with minimal modification and to provide it as an easy-to-use package. Pursuing the performance tendencies recorded here, or writing them into user documentation, is outside that scope. Details follow [AGENTS.md](../AGENTS.md). p-values, paired samples, hierarchical models at the patient level, confounding adjustment and comparisons of more than two groups are not part of the present functionality.
 
-Windowsの最終R CMD check（manualとvignette生成を省略）はStatus: OKで、インストール、文書整合性、実行例、全テストを確認した。テストは86項目成功、失敗・警告・skipはいずれも0だった。[チェックログ](results/R-CMD-check.log) と [テストログ](results/testthat.Rout) を保存した。Linux/macOS、R-devel、sanitizerを含むCRAN提出前の検証は後続段階に残る。
+The final R CMD check on Windows (with the manual and vignette builds skipped) gave Status: OK, covering installation, documentation consistency, examples and all tests. 86 tests passed, with 0 failures, warnings and skips. The [check log](results/R-CMD-check.log) and the [test log](results/testthat.Rout) are saved. Checks before a CRAN submission, including Linux/macOS, R-devel and sanitizers, were left for a later stage.
 
-## 再実行に必要なファイル
+## Files needed to rerun
 
-- `evaluation/run-study.R`: rangeと比較手法。CSVの未完了行から再開する。
-- `evaluation/run-rank-study.R`: 同じデータ・seedでのrank比較。
-- `evaluation/run-verification.R`: 全列挙との比較、粒子数とモデル感度。
-- `evaluation/check-example-effects.R`: 局所例の真の効果との比較。
-- `evaluation/summarize.R`: AUC、判定率、区間、局所指標、図の生成。
-- `evaluation/run-benchmarks.ps1`: Windowsのプロセス別時間・メモリ測定。
-- `evaluation/render-examples.R`: 4例を実行して図と結果を保存する。
+- `evaluation/run-study.R`: range and the comparison methods. Resumes from the unfinished rows of the CSV.
+- `evaluation/run-rank-study.R`: the rank comparison on the same data and seeds.
+- `evaluation/run-verification.R`: comparison with full enumeration, numbers of particles and model sensitivity.
+- `evaluation/check-example-effects.R`: comparison of the local example with the true effects.
+- `evaluation/summarize.R`: AUC, decision rates, intervals, local measures and figure generation.
+- `evaluation/run-benchmarks.ps1`: per-process time and memory measurement on Windows.
+- `evaluation/render-examples.R`: runs the four examples and saves the figures and results.
 
-全実験の元のseedは [study.csv](results/study.csv)、対応するrank結果は [rank-study.csv](results/rank-study.csv)、R環境は [session-info.txt](results/session-info.txt) に保存してある。
+The original seeds of all experiments are saved in [study.csv](results/study.csv), the corresponding rank results in [rank-study.csv](results/rank-study.csv), and the R environment in [session-info.txt](results/session-info.txt).
